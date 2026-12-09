@@ -244,7 +244,7 @@ export const TicketLookup: React.FC<TicketLookupProps> = ({
                 </div>
                 <div className="flex-shrink-0 self-start md:self-center">
                   <a
-                    href="https://chat.whatsapp.com/EByqzWLNiUJAvHcRl2lOFn"
+                    href="https://chat.whatsapp.com/KvI8aN9PF019VaBjDQ9gGx"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center space-x-2 bg-[#25D366] hover:bg-[#20ba5a] text-white font-sans font-bold text-xs px-5 py-3 rounded-xl transition-all duration-300 shadow-md hover:shadow-[#25D366]/20 hover:scale-[1.02] active:scale-95"
@@ -296,7 +296,7 @@ export const TicketLookup: React.FC<TicketLookupProps> = ({
 
                     <div className="text-right select-none">
                       <span className="font-sans font-bold text-[9px] text-[#FAF9F5]/60 tracking-widest block uppercase">CONDUCTED BY</span>
-                      <span className="font-sans font-extrabold text-[9px] tracking-tight text-emerald-400 uppercase">IEEE SB CEK</span>
+                      <span className="font-sans font-extrabold text-[9px] tracking-tight text-emerald-400 uppercase">IEEE CEK SB</span>
                     </div>
                   </div>
 

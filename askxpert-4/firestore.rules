@@ -23,12 +23,10 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Determines if the authenticated user is an authorized IEEE CEK Organizer
+    // Determines if the authenticated user is the designated IEEE CEK Organizer (strictly tojishtopsy@gmail.com)
     function isOrganizer() {
       return isSignedIn() && request.auth.token.email_verified == true && (
-        request.auth.token.email == "tojishtopsy@gmail.com" || 
-        request.auth.token.email.endsWith("@cekgr.ac.in") ||
-        exists(/databases/$(database)/documents/organizers/$(request.auth.uid))
+        request.auth.token.email == "tojishtopsy@gmail.com"
       );
     }
 
@@ -44,6 +42,36 @@ service cloud.firestore {
         && data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30
         && data.ticketId is string && data.ticketId.size() >= 4 && data.ticketId.size() <= 30
         && (resource == null ? data.createdAt == request.time : data.createdAt == resource.data.createdAt);
+    }
+
+    // Helper to validate video purchase payload (Rs 9 via Razorpay)
+    function isValidVideoPurchase(data) {
+      return data.keys().hasAll([
+          'userId', 'userEmail', 'videoId', 'videoTitle', 
+          'amount', 'razorpayPaymentId', 'createdAt'
+        ])
+        && data.userId is string && data.userId == request.auth.uid
+        && data.userEmail is string && data.userEmail.size() > 0 && data.userEmail.size() <= 150
+        && data.videoId is string && data.videoId.size() > 0 && data.videoId.size() <= 100
+        && data.videoTitle is string && data.videoTitle.size() > 0 && data.videoTitle.size() <= 200
+        && data.amount == 9
+        && data.razorpayPaymentId is string && data.razorpayPaymentId.size() > 0 && data.razorpayPaymentId.size() <= 100
+        && (resource == null ? data.createdAt == request.time : data.createdAt == resource.data.createdAt);
+    }
+
+    // Helper to validate organizer-restored video purchase records from CSV backup
+    function isValidVideoPurchaseRestore(data) {
+      return data.keys().hasAll([
+          'userId', 'userEmail', 'videoId', 'videoTitle',
+          'amount', 'razorpayPaymentId', 'createdAt'
+        ])
+        && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
+        && data.userEmail is string && data.userEmail.size() > 0 && data.userEmail.size() <= 150
+        && data.videoId is string && data.videoId.size() > 0 && data.videoId.size() <= 100
+        && data.videoTitle is string && data.videoTitle.size() > 0 && data.videoTitle.size() <= 200
+        && data.amount == 9
+        && data.razorpayPaymentId is string && data.razorpayPaymentId.size() > 0 && data.razorpayPaymentId.size() <= 100
+        && data.createdAt is timestamp;
     }
 
     // Registrations Collection
@@ -66,15 +94,107 @@ service cloud.firestore {
       allow delete: if isOrganizer();
     }
 
+    // Video Purchases Collection (each payment for each video stored separately)
+    match /video_purchases/{purchaseId} {
+      // Must be signed in with Google; regular users can only create their own Rs 9 record,
+      // while the organizer can also restore valid records from a CSV backup
+      allow create: if isSignedIn() && isValidId(purchaseId) && (
+        isValidVideoPurchase(incoming())
+        || (isOrganizer() && isValidVideoPurchaseRestore(incoming()))
+      );
+
+      // Users can read/list their own video purchases to restore their unlocked videos
+      allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isOrganizer());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isOrganizer());
+
+      // Only organizers can update/re-restore purchase records; deletion is disabled for everyone
+      allow update: if isOrganizer() && isValidVideoPurchaseRestore(incoming());
+      allow delete: if false;
+    }
+
+    // Helper to validate private event video payload
+    function isValidEventVideo(data, eventId) {
+      return data.keys().hasAll(['eventId', 'videoUrl', 'updatedAt'])
+        && data.keys().hasOnly(['eventId', 'videoUrl', 'updatedAt'])
+        && data.eventId is string && data.eventId == eventId && data.eventId.size() > 0 && data.eventId.size() <= 128
+        && data.videoUrl is string && data.videoUrl.size() <= 1000
+        && data.updatedAt == request.time;
+    }
+
+    // Helper to validate deterministic video access key ({userId}_{videoId})
+    function isValidVideoAccess(data, accessId) {
+      return data.keys().hasAll(['userId', 'videoId', 'purchaseId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'videoId', 'purchaseId', 'createdAt'])
+        && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
+        && data.videoId is string && data.videoId.size() > 0 && data.videoId.size() <= 100
+        && data.purchaseId is string && data.purchaseId.size() > 0 && data.purchaseId.size() <= 128
+        && accessId == (data.userId + '_' + data.videoId)
+        && data.createdAt is timestamp;
+    }
+
+    // Relational check: ensure a valid Rs 9 purchase exists (or is created atomically in the same batch)
+    function hasMatchingPurchaseAfter(purchaseId, uid, videoId) {
+      return isValidId(purchaseId)
+        && existsAfter(/databases/$(database)/documents/video_purchases/$(purchaseId))
+        && getAfter(/databases/$(database)/documents/video_purchases/$(purchaseId)).data.userId == uid
+        && getAfter(/databases/$(database)/documents/video_purchases/$(purchaseId)).data.videoId == videoId
+        && getAfter(/databases/$(database)/documents/video_purchases/$(purchaseId)).data.amount == 9;
+    }
+
+    // Check if the signed-in user has an unlocked access key for a given eventId
+    function hasVideoAccess(uid, eventId) {
+      return exists(/databases/$(database)/documents/video_access/$(uid + '_' + eventId));
+    }
+
     // Organizers collection to grant custom admin permissions
     match /organizers/{uid} {
       allow read: if isOrganizer();
       allow write: if isOrganizer();
     }
 
-    // Events Collection - public read/write to allow testing event additions from the frontend dashboard
+    // Events Collection - public read (metadata only), create and update restricted to organizer tojishtopsy@gmail.com, delete disallowed for all
     match /events/{eventId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow create, update: if isOrganizer();
+      allow delete: if false;
+    }
+
+    // Private Event Videos Collection - videoUrl is hidden from public event cards and readable only by unlocked buyers or the organizer
+    match /event_videos/{eventId} {
+      allow get: if isValidId(eventId) && isSignedIn() && (
+        isOrganizer() || hasVideoAccess(request.auth.uid, eventId)
+      );
+      allow list: if isOrganizer();
+      allow create: if isOrganizer() && isValidId(eventId) && isValidEventVideo(incoming(), eventId);
+      allow update: if isOrganizer()
+        && isValidId(eventId)
+        && isValidEventVideo(incoming(), eventId)
+        && incoming().eventId == existing().eventId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['videoUrl', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Deterministic Video Access Keys ({userId}_{videoId}) - bridges video_purchases to event_videos rules
+    match /video_access/{accessId} {
+      allow get: if isValidId(accessId) && isSignedIn() && (
+        isOrganizer()
+        || (resource != null ? resource.data.userId == request.auth.uid : accessId.split('_')[0] == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (isOrganizer() || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(accessId) && isValidVideoAccess(incoming(), accessId) && (
+        (isOrganizer() && hasMatchingPurchaseAfter(incoming().purchaseId, incoming().userId, incoming().videoId))
+        || (incoming().userId == request.auth.uid && incoming().createdAt == request.time && hasMatchingPurchaseAfter(incoming().purchaseId, request.auth.uid, incoming().videoId))
+      );
+      allow update: if isSignedIn()
+        && isValidId(accessId)
+        && isValidVideoAccess(incoming(), accessId)
+        && incoming().userId == existing().userId
+        && incoming().videoId == existing().videoId
+        && (
+          (isOrganizer() && hasMatchingPurchaseAfter(incoming().purchaseId, incoming().userId, incoming().videoId))
+          || (incoming().userId == request.auth.uid && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['purchaseId']) && hasMatchingPurchaseAfter(incoming().purchaseId, request.auth.uid, incoming().videoId))
+        );
+      allow delete: if false;
     }
   }
 }

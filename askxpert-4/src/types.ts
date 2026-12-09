@@ -44,3 +44,52 @@ export interface FirestoreErrorInfo {
     isAnonymous?: boolean | null;
   };
 }
+
+export interface VideoItem {
+  id: string;
+  title: string;
+  speaker: string;
+  speakerRole: string;
+  duration: string;
+  category: string;
+  description: string;
+  thumbnail: string;
+  previewUrl?: string;
+  fullVideoUrl: string;
+  price: number; // Always 9 (Rs 9)
+  tags: string[];
+  keyTakeaways: string[];
+}
+
+export interface VideoPurchase {
+  id: string; // Document ID (purchaseId)
+  userId: string;
+  userEmail: string;
+  userName?: string;
+  videoId: string;
+  videoTitle: string;
+  amount: number; // 9
+  currency: string; // 'INR'
+  razorpayPaymentId: string;
+  status: 'verified' | 'completed';
+  createdAt: any;
+  purchasedAt?: string;
+}
+
+export interface EventItem {
+  id: string;
+  title: string;
+  description: string;
+  type: 'active' | 'upcoming' | 'past';
+  date: string;
+  time: string;
+  venue: string;
+  speaker?: string;
+  speakerTitle?: string;
+  category?: string;
+  poster?: string;
+  videoUrl?: string; // Legacy field only; new & migrated events store videoUrl privately in event_videos/{eventId}
+  hasVideo?: boolean;
+  duration?: string;
+  createdAt?: any;
+}
